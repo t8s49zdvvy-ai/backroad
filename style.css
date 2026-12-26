@@ -69,6 +69,9 @@ ul.ev button{flex:1;border:0;background:none;padding:8px 0;text-align:left;font-
 .ai{width:46px;height:46px;border-radius:50%;background:#ffffff40;display:grid;place-items:center;align-content:center;flex:none;line-height:1}.ai b{font:700 18px "Space Grotesk",sans-serif}.ai small{font-size:10px;color:inherit}
 #alert button{min-height:52px;min-width:76px;border:0;border-radius:14px;background:var(--ink);color:var(--bg);font-weight:700;padding:0 14px}
 .side{position:absolute;left:10px;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 104px)}
+.side{display:flex;flex-direction:column;gap:6px}.side svg{width:26px;height:26px;display:block;margin:auto}
+#tst{position:absolute;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom));z-index:15;max-width:388px}
+.btns button:disabled{opacity:.5}
 .eta{position:absolute;left:10px;right:10px;bottom:max(12px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:12px;background:var(--card);border-radius:22px;padding:10px 12px;box-shadow:0 10px 28px #0004}
 .spd{width:60px;height:60px;border-radius:50%;border:3px solid var(--line);display:grid;place-items:center;align-content:center;flex:none}.spd b{font:700 24px/1 "Space Grotesk",sans-serif}.spd small{font-size:11px}.spd.over{border-color:var(--dng)}.spd.over b{color:var(--dng)}
 .lim{width:40px;height:40px;border-radius:50%;border:4px solid #c9403f;background:#fff;color:#111;display:grid;place-items:center;font:700 15px "Space Grotesk",sans-serif;flex:none}

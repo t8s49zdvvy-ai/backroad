@@ -16,7 +16,8 @@ const TC = { hump: 0, yes: 0, dynamic_bump: 0, dip: 0, double_dip: 0, table: 1, 
 const RL = { ok: "Franchissable", lift: "Relevage requis", danger: "Contact châssis" };
 const AVOID = { danger: { ok: .1, lift: 1.5, danger: 60 }, lift: { ok: .1, lift: 6, danger: 120 }, strict: { ok: .1, lift: 60, danger: 600 } };
 const risk = (h, v) => { const mm = h * 10; return mm <= v.gc - MARGIN ? "ok" : v.lift && mm <= v.gc + v.lift - MARGIN ? "lift" : "danger" };
-const vehicle = (m, lift) => { const M = MODELS[m] || MODELS[0]; return { n: M.n, gc: M.gc, lift: M.opt && !lift ? 0 : M.lift, src: M.src } };
+/* m = MODELS.length : voiture saisie par l'utilisateur, own = {gc, lift} en mm */
+const vehicle = (m, lift, own) => { if (m === MODELS.length && own) return { n: "Autre voiture", gc: own.gc, lift: own.lift, src: "" }; const M = MODELS[m] || MODELS[0]; return { n: M.n, gc: M.gc, lift: M.opt && !lift ? 0 : M.lift, src: M.src } };
 /* hauteur retenue : relevé s'il existe, sinon estimation ; +1 cm non vérifié en protection Maximale */
 const heightOf = (b, meas, mode) => meas && meas[b.id] != null ? meas[b.id] : EST[b.t] + (mode === "strict" ? 1 : 0);
 
@@ -29,7 +30,7 @@ const backQuery = b => `[out:json][timeout:60][bbox:${bs(b)}];(way[natural~"^(wa
 /* ---------- Conversion des données brutes en zone légère ---------- */
 const CL = { motorway: 0, trunk: 0, motorway_link: 0, trunk_link: 0, primary: 1, primary_link: 1, secondary: 1, secondary_link: 1, tertiary: 2, tertiary_link: 2, unclassified: 3, residential: 3, living_street: 3, service: 4 };
 const DEF = { motorway: 120, trunk: 90, motorway_link: 60, trunk_link: 50, primary: 65, primary_link: 45, secondary: 60, secondary_link: 40, tertiary: 50, tertiary_link: 35, unclassified: 45, residential: 30, living_street: 15, service: 15 };
-const vmax = t => { let m = t.maxspeed; if (!m) return 0; if (/urban/.test(m)) return 50; if (/rural/.test(m)) return 80; if (/motorway/.test(m)) return 130; const n = parseInt(m); return n > 0 && n <= 130 ? n : 0 };
+const vmax = t => { let m = t.maxspeed; if (!m) return 0; if (/urban/.test(m)) return 50; if (/rural/.test(m)) return 80; if (/motorway/.test(m)) return 130; if (/walk/.test(m)) return 20; const n = parseInt((m.match(/\d+/) || [])[0]); /* « 30 », « FR:zone30 », « FR:30 » */ return n > 0 && n <= 130 ? n : 0 };
 
 function parseRoads(json, box) {
   const lat0 = (box[0] + box[2]) / 2, lon0 = (box[1] + box[3]) / 2, kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
@@ -127,6 +128,8 @@ function load(z) {
   const net = { z, n, edges, B, outs, M, head, tail, open, allowed, usable, G,
     xy: (lat, lon) => [(lon - z.lon0) * kx, (z.lat0 - lat) * ky], ll: (x, y) => [z.lat0 - y / ky, z.lon0 + x / kx],
     inside: (lat, lon) => lat > z.box[0] && lat < z.box[2] && lon > z.box[1] && lon < z.box[3] };
+  /* ralentisseur ajouté par l'utilisateur : posé sur la voie k à l'abscisse s ; renvoie son rang */
+  net.addBump = (b, k, s) => { const e = edges[k], i = B.length; B.push({ id: b.id, t: b.t, x: b.x, y: b.y, on: [[k, s]], street: e.name || "voie sans nom", own: 1 }); e.bumps.push([i, s]); return i };
   /* point sur la voie la plus proche ; street : préfère la rue de l'adresse ; head : sens de marche */
   net.snap = (x, y, o = {}) => { for (const R of [120, 400, 1500]) { const c = G.near(x, y, R, usable); if (!c.length) continue;
       const nm = o.street && norm(o.street); let best = null, bs = 1e9;
@@ -234,6 +237,21 @@ function parseBack(json, z) {
   return o }
 function join2(ls) { const L = ls.map(l => l.slice()), out = [], eq = (a, b) => a[0] === b[0] && a[1] === b[1]; while (L.length) { let c = L.pop(), go = true; while (go && !eq(c[0], c[c.length - 1])) { go = false; for (let i = 0; i < L.length; i++) { const e = c[c.length - 1]; if (eq(L[i][0], e)) c = c.concat(L[i].slice(1)); else if (eq(L[i][L[i].length - 1], e)) c = c.concat(L[i].slice().reverse().slice(1)); else continue; L.splice(i, 1); go = true; break } } if (eq(c[0], c[c.length - 1])) out.push(c) } return out }
 
-root.LR = { MODELS, MARGIN, TYPES, EST, RL, AVOID, OFF, risk, vehicle, heightOf, bboxOf, roadQuery, backQuery, parseRoads, parseBack, load, route, posAt, judge, follow, norm, adiff, project };
+/* ---------- Fichier de relevés : hauteurs mesurées + ralentisseurs ajoutés ---------- */
+const packData = (meas, added) => JSON.stringify({ app: "lowroute", v: 1, meas, add: added.map(({ id, t, lat, lon, street }) => ({ id, t, lat, lon, street })) });
+/* le fichier vient de l'extérieur : on ne garde que ce qui est valide */
+function readData(txt) { let j; try { j = JSON.parse(txt) } catch (_) { j = null } if (!j || j.app !== "lowroute") throw new Error("Ce fichier n'est pas un export LowRoute."); if (j.v !== 1) throw new Error("Ce fichier vient d'une version plus récente de LowRoute. Mettez l'appli à jour.");
+  const num = (x, a, b) => typeof x === "number" && x >= a && x <= b, meas = {}; let bad = 0;
+  for (const [k, h] of Object.entries(j.meas || {})) if (/^[nwu]\d+$/.test(k) && num(h, 1, 30)) meas[k] = h; else bad++;
+  const add = (Array.isArray(j.add) ? j.add : []).filter(a => { const ok = a && /^u\d+$/.test(a.id) && [0, 1, 2, 3].includes(a.t) && num(a.lat, -90, 90) && num(a.lon, -180, 180); if (!ok) bad++; return ok }).map(a => ({ id: a.id, t: a.t, lat: a.lat, lon: a.lon, street: typeof a.street === "string" ? a.street.slice(0, 120) : "" }));
+  return { meas, add, bad } }
+/* fusion sans rien effacer ; theirs : en cas de hauteurs différentes, prendre celles du fichier */
+function mergeData(meas, added, f, theirs) { const M = { ...meas }, A = added.slice(), same = new Map(); let nh = 0, nb = 0, diff = 0;
+  for (const a of f.add) { if (A.some(b => b.id === a.id)) continue; /* même ralentisseur signalé sur les deux téléphones : moins de 25 m, même rue */
+    const tw = A.find(b => norm(b.street || "") === norm(a.street) && Math.hypot((b.lat - a.lat) * 110540, (b.lon - a.lon) * 111320 * Math.cos(a.lat * Math.PI / 180)) < 25); if (tw) same.set(a.id, tw.id); else { A.push(a); nb++ } }
+  for (const [k0, h] of Object.entries(f.meas)) { const k = same.get(k0) || k0; if (M[k] == null) { M[k] = h; nh++ } else if (M[k] !== h) { diff++; if (theirs) M[k] = h } }
+  return { meas: M, added: A, nh, nb, diff } }
+
+root.LR = { packData, readData, mergeData, MODELS, MARGIN, TYPES, EST, RL, AVOID, OFF, risk, vehicle, heightOf, bboxOf, roadQuery, backQuery, parseRoads, parseBack, load, route, posAt, judge, follow, norm, adiff, project };
 if (typeof module !== "undefined") module.exports = root.LR;
 })(typeof self !== "undefined" ? self : globalThis);
