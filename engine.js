@@ -237,6 +237,52 @@ function parseBack(json, z) {
   return o }
 function join2(ls) { const L = ls.map(l => l.slice()), out = [], eq = (a, b) => a[0] === b[0] && a[1] === b[1]; while (L.length) { let c = L.pop(), go = true; while (go && !eq(c[0], c[c.length - 1])) { go = false; for (let i = 0; i < L.length; i++) { const e = c[c.length - 1]; if (eq(L[i][0], e)) c = c.concat(L[i].slice(1)); else if (eq(L[i][L[i].length - 1], e)) c = c.concat(L[i].slice().reverse().slice(1)); else continue; L.splice(i, 1); go = true; break } } if (eq(c[0], c[c.length - 1])) out.push(c) } return out }
 
+/* ---------- Recherche : lieux, mots-clés, fautes de frappe ---------- */
+/* clé : [nom affiché, icône, mots reconnus, test sur les étiquettes OSM] */
+const CATS = {
+  fuel: ["Station-service", "⛽", "essence carburant gasoil diesel station service pompe sp98", t => t.amenity === "fuel"],
+  charge: ["Borne de recharge", "🔌", "borne recharge electrique chargeur", t => t.amenity === "charging_station"],
+  park: ["Parking", "🅿️", "parking stationnement garer", t => t.amenity === "parking" && !/^(private|no)$/.test(t.access || "")],
+  lift: ["Remontée mécanique", "🚠", "telecabine telepherique telesiege remontee mecanique ski piste funiculaire", t => t.aerialway === "station"],
+  food: ["Restaurant", "🍽️", "restaurant resto manger pizzeria brasserie", t => /^(restaurant|fast_food|food_court)$/.test(t.amenity || "")],
+  bar: ["Café, bar", "☕", "cafe bar pub boire", t => /^(cafe|bar|pub)$/.test(t.amenity || "")],
+  bread: ["Boulangerie", "🥖", "boulangerie pain patisserie", t => /^(bakery|pastry)$/.test(t.shop || "")],
+  shop: ["Supermarché", "🛒", "supermarche courses superette epicerie magasin alimentation", t => /^(supermarket|convenience|mall)$/.test(t.shop || "")],
+  hotel: ["Hôtel, hébergement", "🛏️", "hotel hebergement dormir auberge gite camping", t => /^(hotel|guest_house|hostel|motel|chalet|apartment|camp_site|caravan_site|alpine_hut)$/.test(t.tourism || "")],
+  pharma: ["Pharmacie", "💊", "pharmacie medicament", t => t.amenity === "pharmacy" || t.shop === "chemist"],
+  med: ["Santé", "🏥", "hopital urgences clinique medecin docteur sante dentiste", t => /^(hospital|clinic|doctors|dentist)$/.test(t.amenity || "")],
+  bank: ["Banque, distributeur", "🏧", "banque distributeur billets retrait dab", t => /^(bank|atm)$/.test(t.amenity || "")],
+  garage: ["Garage", "🔧", "garage mecanicien reparation pneus voiture lavage", t => /^(car_repair|tyres|car|car_parts)$/.test(t.shop || "") || t.amenity === "car_wash"],
+  train: ["Gare", "🚉", "gare train sncf bus routiere", t => /^(station|halt)$/.test(t.railway || "") || t.amenity === "bus_station"],
+  town: ["Mairie, service public", "🏛️", "mairie poste police gendarmerie", t => /^(townhall|post_office|police)$/.test(t.amenity || "")],
+  info: ["Office de tourisme", "ℹ️", "office tourisme information", t => t.tourism === "information" && t.information === "office"],
+  school: ["École", "🎓", "ecole college lycee creche", t => /^(school|college|university|kindergarten)$/.test(t.amenity || "")],
+  wc: ["Toilettes", "🚻", "toilettes wc", t => t.amenity === "toilets"],
+  sport: ["Sport, loisirs", "🏟️", "piscine patinoire stade gymnase sport golf loisirs plage", t => /^(sports_centre|swimming_pool|ice_rink|stadium|golf_course|beach_resort|water_park|fitness_centre|marina)$/.test(t.leisure || "")],
+  place: ["Quartier, hameau", "📍", "quartier hameau village lieu dit", t => !!t.place],
+  other: ["Lieu", "📍", "", t => !!t.name && !!(t.amenity || t.shop || t.tourism || t.leisure) && !/^(bench|waste_basket|recycling|parking_space|information|picnic_site|playground|vending_machine)$/.test(t.amenity || t.tourism || t.leisure || "")] };
+const placeQuery = b => `[out:json][timeout:50][bbox:${bs(b)}];(nwr[name][amenity];nwr[name][shop];nwr[name][tourism];nwr[name][leisure];nwr[aerialway=station];nwr[name][railway~"^(station|halt)$"];nwr[amenity~"^(fuel|parking|charging_station|pharmacy|hospital|toilets|atm)$"];node[name][place];);out center tags qt;`;
+/* → [nom, catégorie, x, y, détail] */
+function parsePlaces(json, z) { const kx = 111320 * Math.cos(z.lat0 * Math.PI / 180), o = [], seen = new Set(); for (const e of json.elements) { const t = e.tags || {}, lat = e.lat ?? (e.center && e.center.lat), lon = e.lon ?? (e.center && e.center.lon); if (lat == null) continue; const c = Object.keys(CATS).find(k => CATS[k][3](t)); if (!c) continue;
+    const nm = t.name || t.brand || t.operator || CATS[c][0], x = Math.round((lon - z.lon0) * kx), y = Math.round((z.lat0 - lat) * 110540), id = canon(nm) + c + Math.round(x / 60) + "," + Math.round(y / 60); if (seen.has(id)) continue; seen.add(id);
+    o.push([nm, c, x, y, c === "place" ? t.place : [[t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" "), t["addr:city"]].filter(Boolean).join(", ")]) } return o }
+const ABR = { av: "avenue", ave: "avenue", bd: "boulevard", bld: "boulevard", blvd: "boulevard", boul: "boulevard", rte: "route", ch: "chemin", che: "chemin", chem: "chemin", pl: "place", imp: "impasse", all: "allee", sq: "square", st: "saint", ste: "sainte", fg: "faubourg", fbg: "faubourg", r: "rue", res: "residence", lot: "lotissement", crs: "cours" };
+const STOP = new Set("le la les l de du des d a au aux en et sur pour un une pres proche proches plus moi vers chez".split(" "));
+/* texte comparable : sans accents ni ponctuation, abréviations développées */
+const canon = t => norm(String(t).replace(/œ/gi, "oe").replace(/[.,;:()\/"«»]/g, " ")).split(" ").map(w => ABR[w] || w).join(" ");
+const words = t => { const a = canon(t).split(" ").filter(Boolean), b = a.filter(w => !STOP.has(w)); return b.length ? b : a };
+/* distance de frappe ; deux lettres inversées = une faute */
+function typo(a, b, max) { if (Math.abs(a.length - b.length) > max) return 9; let p2 = null, p = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) { c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) c[j] = Math.min(c[j], p2[j - 2] + 1) } p2 = p; p = c } return p[b.length] }
+function hit(w, ts) { let s = 0; const num = /^\d/.test(w), mx = w.length >= 7 ? 2 : w.length >= 4 ? 1 : 0; for (const t of ts) { if (t === w) return 1; if (num) continue; if (t.startsWith(w)) s = Math.max(s, w.length > 2 ? .92 : .8); else if (w.length > 3 && t.includes(w)) s = Math.max(s, .7); else if (mx && !/^\d/.test(t)) { if (typo(w, t, mx) <= mx) s = Math.max(s, .75); else if (t.length > w.length && typo(w, t.slice(0, w.length), mx) <= mx) s = Math.max(s, .65) } } return s }
+/* note un résultat : {l nom, d détail, c catégorie, km} ; cov = part des mots retrouvés (0 à 1) */
+function scoreOf(q, r) { const qs = words(q), n = words(r.l), d = words(r.d || ""), c = r.c && CATS[r.c] ? CATS[r.c][2].split(" ") : []; const h = words(r.hid || ""); let sum = 0, inName = 0, cat = 0; for (const w of qs) { const a = hit(w, n), b = Math.max(hit(w, d), hit(w, h)) * .85, k = hit(w, c) * .9; if (k > .8) cat++; sum += Math.max(a, b, k); if (a >= .65) inName++ }
+  const cov = qs.length ? sum / qs.length : 0, full = canon(r.l), cq = canon(q); return { cov, s: cov * 100 + (full === cq ? r.big ? 26 : 12 : full.startsWith(cq) ? 6 : 0) + 6 * inName / Math.max(1, n.length) + (cat && cat === qs.length ? 22 : 0) - Math.min(45, 6 * Math.log2(1 + (r.km || 0))) } } /* « essence », « parking » : le type compte plus que le nom */
+/* trie, retire les doublons et les résultats sans rapport */
+function rank(q, list, max = 12) { const a = list.map(r => ({ ...r, ...scoreOf(q, r) })).filter(r => r.cov >= .45).sort((x, y) => y.s - x.s), best = a.length ? Math.max(...a.map(r => r.cov)) : 0, o = [];
+  for (const r of a) { if (r.cov < best - .3) continue; const n = canon(r.l); if (o.some(p => canon(p.l) === n && Math.hypot((p.lat - r.lat) * 110.5, (p.lon - r.lon) * 78) < (p.k === "rue" && r.k === "rue" ? 1.5 : .2))) continue; o.push(r); if (o.length >= max) break } return o }
+/* coordonnées tapées ou lien Google Maps / Plans collé */
+function coords(q) { let t = String(q); try { t = decodeURIComponent(t) } catch (_) { } const m = t.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/) || t.match(/(-?\d{1,2}[.]\d{3,})\s*[,; ]\s*(-?\d{1,3}[.]\d{3,})/); if (!m) return null; const lat = +m[1], lon = +m[2]; return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null }
+
 /* ---------- Fichier de relevés : hauteurs mesurées + ralentisseurs ajoutés ---------- */
 const packData = (meas, added) => JSON.stringify({ app: "lowroute", v: 1, meas, add: added.map(({ id, t, lat, lon, street }) => ({ id, t, lat, lon, street })) });
 /* le fichier vient de l'extérieur : on ne garde que ce qui est valide */
@@ -252,6 +298,6 @@ function mergeData(meas, added, f, theirs) { const M = { ...meas }, A = added.sl
   for (const [k0, h] of Object.entries(f.meas)) { const k = same.get(k0) || k0; if (M[k] == null) { M[k] = h; nh++ } else if (M[k] !== h) { diff++; if (theirs) M[k] = h } }
   return { meas: M, added: A, nh, nb, diff } }
 
-root.LR = { packData, readData, mergeData, MODELS, MARGIN, TYPES, EST, RL, AVOID, OFF, risk, vehicle, heightOf, bboxOf, roadQuery, backQuery, parseRoads, parseBack, load, route, posAt, judge, follow, norm, adiff, project };
+root.LR = { CATS, placeQuery, parsePlaces, canon, words, rank, coords, packData, readData, mergeData, MODELS, MARGIN, TYPES, EST, RL, AVOID, OFF, risk, vehicle, heightOf, bboxOf, roadQuery, backQuery, parseRoads, parseBack, load, route, posAt, judge, follow, norm, adiff, project };
 if (typeof module !== "undefined") module.exports = root.LR;
 })(typeof self !== "undefined" ? self : globalThis);
