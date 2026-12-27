@@ -24,7 +24,7 @@ const heightOf = (b, meas, mode) => meas && meas[b.id] != null ? meas[b.id] : ES
 /* ---------- Requêtes OpenStreetMap (Overpass) ---------- */
 const bboxOf = (lat, lon, km) => { const d = km / 110.54, e = km / (111.32 * Math.cos(lat * Math.PI / 180)); return [lat - d, lon - e, lat + d, lon + e] };
 const bs = b => b.map(x => x.toFixed(5)).join(",");
-const roadQuery = b => `[out:json][timeout:60][bbox:${bs(b)}];way[highway~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"][service!~"^(parking_aisle|driveway|drive-through|emergency_access)$"][area!=yes]->.w;.w out body qt;node(w.w)->.n;.n out skel qt;node[traffic_calming]->.t;.t out body qt;node.n[barrier];out body qt;relation[type=restriction];out body qt;`;
+const roadQuery = b => `[out:json][timeout:60][bbox:${bs(b)}];way[highway~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"][service!~"^(parking_aisle|driveway|drive-through|emergency_access)$"][area!=yes]->.w;.w out body qt;node(w.w)->.n;.n out skel qt;node[traffic_calming]->.t;.t out body qt;node.n[barrier];out body qt;node.n[highway=traffic_signals];out body qt;relation[type=restriction];out body qt;`;
 const backQuery = b => `[out:json][timeout:60][bbox:${bs(b)}];(way[natural~"^(water|wetland|coastline|wood)$"];way[landuse~"^(forest|residential)$"];way[leisure=park];way[railway=rail][!service];way[waterway=river];relation[natural=water];);out geom qt;`;
 
 /* ---------- Conversion des données brutes en zone légère ---------- */
@@ -34,11 +34,11 @@ const vmax = t => { let m = t.maxspeed; if (!m) return 0; if (/urban/.test(m)) r
 
 function parseRoads(json, box) {
   const lat0 = (box[0] + box[2]) / 2, lon0 = (box[1] + box[3]) / 2, kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
-  const P = new Map(), tags = new Map(), ways = [], rel = [], calm = [];
+  const P = new Map(), tags = new Map(), ways = [], rel = [], calm = [], sg = [];
   for (const e of json.elements) {
     if (e.type === "node") {
       P.set(e.id, [Math.round((e.lon - lon0) * kx * 10) / 10, Math.round((lat0 - e.lat) * ky * 10) / 10]);
-      if (e.tags) { if (e.tags.barrier) tags.set(e.id, e.tags); if (e.tags.traffic_calming in TC) calm.push([e.id, TC[e.tags.traffic_calming]]) }
+      if (e.tags) { if (e.tags.highway === "traffic_signals" && !sg.includes(e.id)) sg.push(e.id); if (e.tags.barrier) tags.set(e.id, e.tags); if (e.tags.traffic_calming in TC) calm.push([e.id, TC[e.tags.traffic_calming]]) }
     } else if (e.type === "way") ways.push(e); else if (e.type === "relation") rel.push(e);
   }
   /* un obstacle fixe ferme la voie ; un portail seulement s'il est privé */
@@ -54,7 +54,9 @@ function parseRoads(json, box) {
     let ow = /^(yes|true|1)$/.test(t.oneway || "") ? 1 : t.oneway === "-1" ? 2 : 0;
     if (!ow && t.oneway !== "no" && (rb || t.highway === "motorway" || t.highway === "motorway_link")) ow = 1;
     const real = vmax(t);
-    W.push({ id: w.id, nd, ow, rb: rb ? 1 : 0, cl: CL[t.highway], spd: real ? Math.max(8, Math.min(real, 130) * .85) : DEF[t.highway], lim: real, nm: t.name || t.ref || (t["destination:ref"] ? "direction " + t["destination:ref"] : ""), slow: a === "destination" || a === "customers" ? 1 : 0, tc: t.traffic_calming in TC ? TC[t.traffic_calming] : -1 });
+    /* panneaux de direction et voies de circulation, dans chaque sens */
+    const cl = s => (s || "").split("|")[0].split(";").slice(0, 2).map(x => x.trim()).filter(Boolean).join(" / "), x = [cl(t["destination:forward"] || (ow !== 2 && t.destination)), cl(t["destination:backward"] || (ow === 2 && t.destination)), t["turn:lanes:forward"] || (ow === 1 && t["turn:lanes"]) || "", t["turn:lanes:backward"] || (ow === 2 && t["turn:lanes"]) || ""];
+    W.push({ x: x.some(Boolean) ? x : 0, id: w.id, nd, ow, rb: rb ? 1 : 0, cl: CL[t.highway], spd: real ? Math.max(8, Math.min(real, 130) * .85) : DEF[t.highway], lim: real, nm: t.name || t.ref || (t["destination:ref"] ? "direction " + t["destination:ref"] : ""), slow: a === "destination" || a === "customers" ? 1 : 0, tc: t.traffic_calming in TC ? TC[t.traffic_calming] : -1 });
     nd.forEach((id, i) => use.set(id, (use.get(id) || 0) + (i === 0 || i === nd.length - 1 ? 2 : 1)));
   }
   const nI = new Map(), n = [], names = [], nmI = new Map();
@@ -71,7 +73,7 @@ function parseRoads(json, box) {
       const mine = []; if (calmT.has(seq[0])) mine.push([seq[0], 0]);
       for (let q = 1; q < pts.length; q++) { L += Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]); if (calmT.has(seq[q])) mine.push([seq[q], L]) }
       if (L < .05) return; mine.forEach(([id, s]) => put(id, k, s));
-      e.push({ a: node(seq[0]), b: node(seq[seq.length - 1]), ow: w.ow, rb: w.rb, cl: w.cl, spd: Math.round(w.spd), lim: w.lim, nm, slow: w.slow, mid: pts.slice(1, -1).flat() }); ks.push([k, L]) };
+      e.push({ a: node(seq[0]), b: node(seq[seq.length - 1]), ow: w.ow, rb: w.rb, cl: w.cl, spd: Math.round(w.spd), lim: w.lim, nm, slow: w.slow, x: w.x, mid: pts.slice(1, -1).flat() }); ks.push([k, L]) };
     for (let i = 1; i < w.nd.length; i++) if (i === w.nd.length - 1 || use.get(w.nd[i]) > 1 || shut(w.nd[i])) { cut(st, i); st = i }
     wE.set(w.id, ks.map(q => q[0]));
     if (w.tc >= 0 && ks.length) w.ks = ks;
@@ -94,7 +96,7 @@ function parseRoads(json, box) {
     const f = R.members.filter(m => m.role === "from" && m.type === "way"), t = R.members.filter(m => m.role === "to" && m.type === "way"), v = R.members.filter(m => m.role === "via");
     if (v.length !== 1 || v[0].type !== "node" || !nI.has(v[0].ref)) continue; const vn = nI.get(v[0].ref);
     const pick = ms => ms.flatMap(m => wE.get(m.ref) || []).filter(q => e[q].a === vn || e[q].b === vn); const F = pick(f), T = pick(t); if (F.length && T.length) r.push([/^only/.test(k) ? 1 : 0, vn, F, T]) }
-  return { v: 1, lat0, lon0, box, n, e: e.map(x => [x.a, x.b, x.ow, x.rb, x.cl, x.spd, x.lim, x.nm, x.slow, x.mid]), m: names, b: B, r };
+  return { v: 2, lat0, lon0, box, n, e: e.map(x => x.x ? [x.a, x.b, x.ow, x.rb, x.cl, x.spd, x.lim, x.nm, x.slow, x.mid, x.x] : [x.a, x.b, x.ow, x.rb, x.cl, x.spd, x.lim, x.nm, x.slow, x.mid]), m: names, b: B, r, sg: sg.map(id => P.get(id)) };
 }
 function at(n, e, s) { const p = [n[e.a]]; for (let i = 0; i < e.mid.length; i += 2) p.push([e.mid[i], e.mid[i + 1]]); p.push(n[e.b]); let L = 0; for (let i = 1; i < p.length; i++) { const l = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); if (L + l >= s) { const f = l ? (s - L) / l : 0; return [p[i - 1][0] + (p[i][0] - p[i - 1][0]) * f, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * f] } L += l } return p[p.length - 1] }
 
@@ -113,11 +115,12 @@ function project(p, x, y, i0, i1) { let L = 0, best = { d: 1e9 }; for (let i = 1
 const adiff = (a, b) => ((a - b + 540) % 360 + 360) % 360 - 180;
 function load(z) {
   const kx = 111320 * Math.cos(z.lat0 * Math.PI / 180), ky = 110540, n = z.n;
-  const edges = z.e.map(([a, b, ow, rb, cl, spd, lim, nm, slow, mid]) => { const pts = [n[a]]; for (let i = 0; i < mid.length; i += 2) pts.push([mid[i], mid[i + 1]]); pts.push(n[b]); let L = 0; const cum = [0]; for (let i = 1; i < pts.length; i++) { L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); cum.push(L) } return { a, b, ow, rb, cl, spd, lim, name: nm >= 0 ? z.m[nm] : "", slow, pts, cum, L, bumps: [] } });
+  const edges = z.e.map(([a, b, ow, rb, cl, spd, lim, nm, slow, mid, x]) => { const pts = [n[a]]; for (let i = 0; i < mid.length; i += 2) pts.push([mid[i], mid[i + 1]]); pts.push(n[b]); let L = 0; const cum = [0]; for (let i = 1; i < pts.length; i++) { L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); cum.push(L) } return { a, b, ow, rb, cl, spd, lim, name: nm >= 0 ? z.m[nm] : "", slow, x: x || 0, pts, cum, L, bumps: [] } });
   const B = z.b.map((x, i) => { x.on.forEach(([k, s]) => edges[k].bumps.push([i, s])); return { ...x, street: edges[x.on[0][0]].name || "voie sans nom" } });
   /* sens de circulation : arc = 2k (sens du tracé) ou 2k+1 (sens inverse) */
   const M = edges.length * 2, head = d => d & 1 ? edges[d >> 1].a : edges[d >> 1].b, tail = d => d & 1 ? edges[d >> 1].b : edges[d >> 1].a, open = d => d & 1 ? edges[d >> 1].ow !== 1 : edges[d >> 1].ow !== 2;
   const outs = n.map(() => []); for (let d = 0; d < M; d++) if (open(d)) outs[tail(d)].push(d);
+  const adj = n.map(() => []); for (let d = 0; d < M; d++) adj[tail(d)].push(d); /* toutes les rues visibles au carrefour, sens interdits compris */
   const ban = new Set(), only = new Map();
   for (const [o, v, F, T] of z.r) for (const f of F) for (const fd of [2 * f, 2 * f + 1]) { if (head(fd) !== v) continue; const td = T.flatMap(t => [2 * t, 2 * t + 1]).filter(d => tail(d) === v); if (o) only.set(fd, new Set(td)); else td.forEach(t => ban.add(fd * M + t)) }
   const allowed = (d, w) => { const o = only.get(d); if (o && !o.has(w)) return false; return !ban.has(d * M + w) };
@@ -125,7 +128,7 @@ function load(z) {
   const comp = scc(n.length, outs, head), cnt = new Map(); comp.forEach(c => cnt.set(c, (cnt.get(c) || 0) + 1)); let main = -1, mc = 0; cnt.forEach((c, k) => { if (c > mc) { mc = c; main = k } });
   const usable = k => comp[edges[k].a] === main && comp[edges[k].b] === main;
   const G = grid(n, edges);
-  const net = { z, n, edges, B, outs, M, head, tail, open, allowed, usable, G,
+  const net = { z, n, edges, B, outs, adj, M, head, tail, open, allowed, usable, G,
     xy: (lat, lon) => [(lon - z.lon0) * kx, (z.lat0 - lat) * ky], ll: (x, y) => [z.lat0 - y / ky, z.lon0 + x / kx],
     inside: (lat, lon) => lat > z.box[0] && lat < z.box[2] && lon > z.box[1] && lon < z.box[3] };
   /* ralentisseur ajouté par l'utilisateur : posé sur la voie k à l'abscisse s ; renvoie son rang */
@@ -182,22 +185,60 @@ function build(net, seq, from, to, o) {
   ev.sort((a, b) => a.dist - b.dist);
   const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); L = cum[cum.length - 1];
   const R = { seq, seg, pts, cum, L, mn, c, ev, tu, key: seq.join() };
-  /* manœuvres */
+  /* manœuvres. Angles en degrés par rapport au sens d'arrivée : 0 = tout droit, + = droite */
+  const IN = D => { const a = posAt(R, Math.max(0, D - 15)), b = posAt(R, D); return Math.hypot(b.x - a.x, b.y - a.y) < 1 ? b.ang : Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI };
+  const OUT = D => { const a = posAt(R, D), b = posAt(R, Math.min(R.L, D + 15)); return Math.hypot(b.x - a.x, b.y - a.y) < 1 ? b.ang : Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI };
+  const dirOf = w => { const e = edges[w >> 1], p = w & 1 ? e.pts[e.pts.length - 1] : e.pts[0], q = at15(e, w & 1); return Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI };
   let rb = null;
   for (let i = 0; i < seq.length - 1; i++) { const e = edges[seq[i] >> 1], f = edges[seq[i + 1] >> 1], D = seg[i].to, node = head(seq[i]), others = outs[node].filter(w => w !== seq[i + 1] && (w ^ 1) !== seq[i]);
-    if (f.rb && !e.rb) { rb = { dist: D, n: 0 }; continue }
-    if (e.rb && f.rb) { if (rb && others.some(w => !edges[w >> 1].rb)) rb.n++; continue }
-    if (e.rb && !f.rb) { if (rb) { rb.n++; const a = turn(R, rb.dist - 12, D + 12); tu.push({ dist: rb.dist, end: D, kind: "round", n: rb.n, dir: a > 40 ? "right" : a < -40 ? "left" : "straight", street: f.name }) } rb = null; continue }
-    if ((seq[i] ^ 1) === seq[i + 1]) { tu.push({ dist: D, kind: "uturn", street: f.name }); continue }
-    if (!others.length) continue; const a = turn(R, D - 10, D + 10), ab = Math.abs(a), named = f.name !== e.name;
-    if (ab > 150) tu.push({ dist: D, kind: "uturn", street: f.name });
-    else if (ab > 45) tu.push({ dist: D, kind: a > 0 ? "right" : "left", street: f.name });
-    else if (ab > 18 && named && others.some(w => Math.abs(adiff(angAt(edges[w >> 1], w & 1 ? edges[w >> 1].L : 0) + (w & 1 ? 180 : 0), posAt(R, D - 8).ang)) < 45)) tu.push({ dist: D, kind: a > 0 ? "keepr" : "keepl", street: f.name }) }
-  /* deux virages à moins de 20 m (rue à deux chaussées) = une seule manœuvre */
-  for (let i = tu.length - 1; i > 0; i--) { const a = tu[i - 1], b = tu[i]; if (a.kind === "round" || b.kind === "round" || b.dist - (a.end || a.dist) > 20) continue; const t = turn(R, a.dist - 10, b.dist + 10), ab = Math.abs(t); a.end = b.end || b.dist; a.street = b.street; a.kind = ab > 150 ? "uturn" : ab > 45 ? t > 0 ? "right" : "left" : null; tu.splice(i, 1) }
+    if (f.rb && !e.rb) { rb = { dist: D, ex: [], br: [], in: IN(D) }; continue }
+    if (e.rb && f.rb) { if (rb) for (const w of others) if (!edges[w >> 1].rb) { rb.ex.push(D); rb.br.push(adiff(dirOf(w), rb.in)) } continue }
+    if (e.rb && !f.rb) { if (rb) { rb.ex.push(D); const a = adiff(OUT(D + 4), rb.in); let c = others.find(w => edges[w >> 1].rb); for (let k = 0; c != null && k < 40; k++) { const os = outs[head(c)]; for (const w of os) if (!edges[w >> 1].rb && w !== seq[i + 1] && (w >> 1) !== (seq[i] >> 1)) { const b = adiff(dirOf(w), rb.in); if (!rb.br.some(q => Math.abs(adiff(q, b)) < 8)) rb.br.push(b) } c = os.find(w => edges[w >> 1].rb); if (c === seq[i]) break }
+        tu.push({ dist: rb.dist, end: D, kind: "round", n: rb.ex.length, ex: rb.ex, a, br: rb.br, dir: a > 50 ? "right" : a < -50 ? "left" : "straight", street: f.name, i }) } rb = null; continue }
+    if ((seq[i] ^ 1) === seq[i + 1]) { tu.push({ dist: D, kind: "uturn", street: f.name, a: 180, br: [], i }); continue }
+    if (!others.length) continue;
+    const ain = IN(D), a = adiff(OUT(D), ain), ab = Math.abs(a), same = !!f.name && f.name === e.name, alt = others.map(w => ({ b: adiff(dirOf(w), ain), cl: edges[w >> 1].cl })), sd = a > 0 ? "r" : "l";
+    /* la même rue qui tourne, sans rue plus droite en face : on suit la chaussée, rien à annoncer */
+    if (same && alt.every(x => Math.abs(x.b) > ab + (x.cl > f.cl ? 0 : 25)) && (ab < 70 || alt.every(x => x.cl > f.cl))) continue;
+    const br = net.adj[node].filter(w => w !== seq[i + 1] && (w ^ 1) !== seq[i]).map(w => adiff(dirOf(w), ain)), t = { dist: D, a, br, street: f.name, i };
+    if (ab > 45) { t.kind = ab > 125 ? "sharp" + sd : a > 0 ? "right" : "left"; tu.push(t); continue }
+    if (ab > 22 && alt.some(x => Math.abs(x.b) < ab && !(same && x.cl > f.cl))) { t.kind = "slight" + sd; tu.push(t); continue }
+    /* fourche : deux rues partent presque dans le même sens */
+    const fk = alt.filter(x => Math.abs(x.b) <= 45 && Math.abs(x.b - a) <= 65 && !(same && (x.cl > f.cl || ab < Math.abs(x.b))) && !(x.cl === 4 && f.cl < 4) && !(ab < 12 && Math.abs(x.b) > 28 && x.cl >= f.cl)).sort((p, q) => Math.abs(p.b - a) - Math.abs(q.b - a))[0];
+    if (fk) { t.kind = a > fk.b ? "keepr" : "keepl"; tu.push(t) } }
+  /* deux demi-virages collés (rue à deux chaussées) = une seule manœuvre */
+  const solo = t => t.kind === "round" || (t.kind === "uturn" && !t.end);
+  for (let i = tu.length - 1; i > 0; i--) { const a = tu[i - 1], b = tu[i], gap = b.dist - (a.end || a.dist); if (solo(a) || solo(b) || gap > 20 || (gap > 10 && a.a * b.a < 0)) continue; const t = adiff(OUT(b.end || b.dist), IN(a.dist)), ab = Math.abs(t); a.end = b.end || b.dist; a.a = t; a.street = b.street; a.j = b.j ?? b.i; a.kind = ab > 150 ? "uturn" : ab > 125 ? t > 0 ? "sharpr" : "sharpl" : ab > 45 ? t > 0 ? "right" : "left" : ab > 22 ? t > 0 ? "slightr" : "slightl" : null; tu.splice(i, 1) }
   R.tu = tu.filter(t => t.kind);
+  /* repères de chaque manœuvre */
+  const lights = []; for (const p of net.z.sg || []) { const q = project(R.pts, p[0], p[1]); if (q.d < 3) lights.push(q.s) } lights.sort((a, b) => a - b); R.li = lights.filter((s, i) => !i || s - lights[i - 1] > 25);
+  R.tu.forEach((t, n) => { const p0 = n ? R.tu[n - 1].end || R.tu[n - 1].dist : 0, side = /^(right|sharpr|slightr)$/.test(t.kind) ? 1 : /^(left|sharpl|slightl)$/.test(t.kind) ? -1 : 0; t.x = [];
+    /* rues du même côté avant celle à prendre : « la 2e à droite » ; 1 = simple accès, ambigu */
+    if (side) for (let j = t.i - 1; j >= 0 && seg[j].to > p0 + 1 && t.dist - seg[j].to < 220; j--) { const D = seg[j].to, a0 = IN(D); for (const w of net.adj[head(seq[j])]) { if (w === seq[j + 1] || (w ^ 1) === seq[j]) continue; const b = adiff(dirOf(w), a0) * side; if (b < 30 || b > 155) continue; const sv = edges[w >> 1].cl === 4 ? 1 : 0, o = t.x.find(q => Math.abs(q[0] - D) < 9); if (o) o[1] = Math.min(o[1], sv); else t.x.push([D, sv]) } }
+    const k = (t.j ?? t.i) + 1; for (let j = k; j < seg.length && seg[j].from < (t.end || t.dist) + 60; j++) { const e = edges[seg[j].k], s = e.x && e.x[seq[j] & 1]; if (s) { t.sign = s; break } }
+    for (let j = t.i; j >= 0 && t.dist - seg[j].to < 40 && seg[j].to > p0; j--) { const e = edges[seg[j].k], s = e.x && e.x[2 + (seq[j] & 1)]; if (s) { t.lanes = lanesFor(s, t); break } } });
   return R }
-const turn = (R, d0, d1) => adiff(posAt(R, Math.min(R.L, d1)).ang, posAt(R, Math.max(0, d0)).ang);
+const at15 = (e, rv) => { const p = rv ? e.pts.slice().reverse() : e.pts; let L = 0; for (let i = 1; i < p.length; i++) { const l = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); if (L + l >= 15) { const f = (15 - L) / l; return [p[i - 1][0] + (p[i][0] - p[i - 1][0]) * f, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * f] } L += l } return p[p.length - 1] };
+/* voies de circulation : [[flèches], à prendre ?] ; rien si l'information n'aide pas */
+function lanesFor(s, t) { const ls = s.split("|").map(x => x.split(";").map(y => y.trim()).filter(y => y && y !== "none")), dir = t.kind === "round" ? t.dir : { right: "right", sharpr: "right", slightr: "right", keepr: "right", left: "left", sharpl: "left", slightl: "left", keepl: "left" }[t.kind]; if (ls.length < 2 || !dir) return null;
+  const want = dir === "straight" ? [/^through$/] : t.kind[0] === "k" ? [new RegExp("^slight_" + dir + "$"), new RegExp("^(merge_to_)?" + dir + "$"), /^through$/] : [new RegExp("^(sharp_)?" + dir + "$"), new RegExp("^slight_" + dir + "$")];
+  for (const w of want) { const o = ls.map(l => [l, l.some(y => w.test(y)) ? 1 : 0]), c = o.filter(x => x[1]).length; if (c) return c < ls.length ? o : null } return null }
+
+/* ---------- Consignes ---------- */
+const NTH = ["", "première", "deuxième", "troisième", "quatrième", "cinquième", "sixième", "septième", "huitième"];
+const SIDE = { r: "à droite", l: "à gauche" }, sideOf = k => /^(right|.*r)$/.test(k) && k !== "round" ? "r" : "l";
+/* rang de la rue parmi celles encore devant ; 0 = incertain, on ne dit rien */
+function nth(t, d, lag) { if (!/^(right|left)$/.test(t.kind) || t.dist - d > 200) return 0; const a = t.x.filter(q => q[0] > d - 4); if (a.some(q => q[1] || q[0] < d + lag)) return 0; return a.length < 4 ? a.length + 1 : 0 }
+function light(R, t, d) { const l = R.li.filter(s => s > d + 3 && s < t.dist + 6); return l.length && l.length < 4 && t.dist - l[l.length - 1] < 30 ? l.length : 0 }
+/* v : version parlée (nombres en lettres) */
+function verb(t, n, v) { const k = t.kind, s = SIDE[sideOf(k)], o = i => v ? NTH[i] || i + "e" : i === 1 ? "1re" : i + "e";
+  if (k === "round") return "Au rond-point, prenez la " + o(t.n) + " sortie" + (v ? t.a > 50 ? ", à droite" : t.a < -50 ? ", à gauche" : Math.abs(t.a) < 30 ? ", tout droit" : "" : "");
+  if (k === "uturn") return "Faites demi-tour dès que possible"; if (k[0] === "k") return "À la fourche, restez " + s; if (/^slight/.test(k)) return "Tournez légèrement " + s; if (/^sharp/.test(k)) return "Tournez franchement " + s;
+  return n === 1 ? "Prenez la prochaine rue " + s : n > 1 ? "Prenez la " + o(n) + " rue " + s : "Tournez " + s }
+/* commerce ou bâtiment bien visible au coin du carrefour */
+const SEEN = { fuel: 0, pharma: 1, shop: 1, bank: 2, town: 2, train: 1, lift: 1, school: 3, hotel: 3, bread: 2, food: 4, bar: 4, garage: 3, info: 2 };
+function landmarks(R, poi) { for (const t of R.tu) { t.mark = ""; if (t.kind === "uturn" || t.kind === "round") continue; const c = posAt(R, t.dist), a = posAt(R, Math.max(0, t.dist - 15)), l = Math.hypot(c.x - a.x, c.y - a.y) || 1, ux = (c.x - a.x) / l, uy = (c.y - a.y) / l; let bs = 1e9;
+    for (const p of poi || []) { const dx = p[2] - c.x, dy = p[3] - c.y, d = Math.hypot(dx, dy); if (d > 38) continue; const w = /^(église|chapelle|temple)/i.test(p[0]) ? 0 : SEEN[p[1]]; if (w == null || p[0].length > 32 || (CATS[p[1]] && p[0] === CATS[p[1]][0] && !/^(fuel|pharma)$/.test(p[1]))) continue; const s = d + w * 7; if (s < bs) { bs = s; const af = dx * ux + dy * uy < -12, w0 = canon(p[0]).split(" ")[0], n = /^(l'|la |le |les )/i.test(p[0]) ? "" : /^(mairie|pharmacie|boulangerie|gare|banque|telecabine|poste|creche|chapelle|boucherie|patisserie|caisse|station|gendarmerie|maison|residence)$/.test(w0) ? "la " : /^(eglise|ecole|hotel|office|auberge|agence|epicerie)$/.test(w0) ? "l'" : /^(restaurant|cafe|garage|college|lycee|credit|supermarche|temple|chalet|bar|telesiege|centre)$/.test(w0) ? "le " : ""; t.mark = (af ? "juste après " + n : "au niveau " + (n === "le " ? "du " : "de " + n)) + p[0] } } } }
 function posAt(r, d) { const c = r.cum, p = r.pts; let lo = 1, hi = c.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (c[m] < d) lo = m + 1; else hi = m } const i = lo, f = Math.max(0, Math.min(1, (d - c[i - 1]) / ((c[i] - c[i - 1]) || 1))), a = p[i - 1], b = p[i] || a; return { x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f, ang: Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI } }
 
 /* position GPS → itinéraire : cherche d'abord près du dernier point connu */
@@ -208,7 +249,9 @@ function judge(st, R, fix) { /* fix : {x,y,acc,spd,head} ; st : {d,out,rev} */
   const q = follow(R, fix.x, fix.y, st.d, 300 + (fix.spd || 0) * 5);
   if (fix.acc > 60) return { s: "weak", q };
   const lim = Math.max(OFF, Math.min(55, fix.acc * 1.2));
-  if (q.d > lim) { st.out = (st.out || 0) + 1; return { s: st.out >= 2 || q.d > 90 ? "off" : "wait", q } }
+  /* mauvaise rue prise : on s'écarte ET on roule dans une autre direction, inutile d'attendre 40 m */
+  const lost = fix.head != null && fix.spd > 3 && q.d > Math.max(18, fix.acc) && Math.abs(adiff(fix.head, q.ang)) > 50;
+  if (q.d > lim || lost) { st.out = (st.out || 0) + 1; return { s: st.out >= 2 || q.d > 90 ? "off" : "wait", q } }
   st.out = 0;
   if (fix.head != null && fix.spd > 4 && Math.abs(adiff(fix.head, q.ang)) > 130) { st.rev = (st.rev || 0) + 1; if (st.rev >= 4) { st.rev = 0; return { s: "off", q } } } else st.rev = 0;
   st.d = Math.max(q.s, st.d - 30); return { s: "ok", q } }
@@ -298,6 +341,6 @@ function mergeData(meas, added, f, theirs) { const M = { ...meas }, A = added.sl
   for (const [k0, h] of Object.entries(f.meas)) { const k = same.get(k0) || k0; if (M[k] == null) { M[k] = h; nh++ } else if (M[k] !== h) { diff++; if (theirs) M[k] = h } }
   return { meas: M, added: A, nh, nb, diff } }
 
-root.LR = { CATS, placeQuery, parsePlaces, canon, words, rank, coords, packData, readData, mergeData, MODELS, MARGIN, TYPES, EST, RL, AVOID, OFF, risk, vehicle, heightOf, bboxOf, roadQuery, backQuery, parseRoads, parseBack, load, route, posAt, judge, follow, norm, adiff, project };
+root.LR = { CATS, placeQuery, parsePlaces, canon, words, rank, coords, packData, readData, mergeData, MODELS, MARGIN, TYPES, EST, RL, AVOID, OFF, risk, vehicle, heightOf, bboxOf, roadQuery, backQuery, parseRoads, parseBack, load, route, landmarks, nth, light, verb, NTH, posAt, judge, follow, norm, adiff, project };
 if (typeof module !== "undefined") module.exports = root.LR;
 })(typeof self !== "undefined" ? self : globalThis);
