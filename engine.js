@@ -1,4 +1,4 @@
-/* LowRoute – moteur : réseau routier, ralentisseurs, itinéraires, guidage.
+/* Backroad – moteur : réseau routier, ralentisseurs, itinéraires, guidage.
    Aucune dépendance au navigateur : le même fichier sert aux tests automatiques. */
 (function (root) {
 "use strict";
@@ -329,7 +329,7 @@ function coords(q) { let t = String(q); try { t = decodeURIComponent(t) } catch 
 /* ---------- Fichier de relevés : hauteurs mesurées + ralentisseurs ajoutés ---------- */
 const packData = (meas, added) => JSON.stringify({ app: "lowroute", v: 1, meas, add: added.map(({ id, t, lat, lon, street }) => ({ id, t, lat, lon, street })) });
 /* le fichier vient de l'extérieur : on ne garde que ce qui est valide */
-function readData(txt) { let j; try { j = JSON.parse(txt) } catch (_) { j = null } if (!j || j.app !== "lowroute") throw new Error("Ce fichier n'est pas un export LowRoute."); if (j.v !== 1) throw new Error("Ce fichier vient d'une version plus récente de LowRoute. Mettez l'appli à jour.");
+function readData(txt) { let j; try { j = JSON.parse(txt) } catch (_) { j = null } if (!j || j.app !== "lowroute") throw new Error("Ce fichier n'est pas un export Backroad."); if (j.v !== 1) throw new Error("Ce fichier vient d'une version plus récente de Backroad. Mettez l'appli à jour.");
   const num = (x, a, b) => typeof x === "number" && x >= a && x <= b, meas = {}; let bad = 0;
   for (const [k, h] of Object.entries(j.meas || {})) if (/^[nwu]\d+$/.test(k) && num(h, 1, 30)) meas[k] = h; else bad++;
   const add = (Array.isArray(j.add) ? j.add : []).filter(a => { const ok = a && /^u\d+$/.test(a.id) && [0, 1, 2, 3].includes(a.t) && num(a.lat, -90, 90) && num(a.lon, -180, 180); if (!ok) bad++; return ok }).map(a => ({ id: a.id, t: a.t, lat: a.lat, lon: a.lon, street: typeof a.street === "string" ? a.street.slice(0, 120) : "" }));
