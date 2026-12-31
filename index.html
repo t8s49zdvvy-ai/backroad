@@ -22,10 +22,10 @@
     <div class="zm"><button id="zin" aria-label="Zoomer">+</button><button id="zout" aria-label="Dézoomer">−</button><button id="zme" aria-label="Me localiser">◎</button></div>
     <div class="osm">© contributeurs OpenStreetMap</div>
     <div id="drv" hidden>
-      <div id="hd"><div class="ban"><div class="br"><div class="arr" id="arr"></div><div class="bt"><b id="bd">–</b><span id="bs"></span><strong id="bn"></strong><em id="bk"></em></div></div><div id="bl" hidden></div><i id="bp"></i></div><div id="bt" hidden></div>
-      <div id="stack"><div id="alert" role="alert" hidden></div><div id="msg" class="nt" role="status" hidden><p></p></div></div></div>
-      <div class="side"><button id="rep" aria-label="Signaler un ralentisseur ici"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 20h3q7-9 14 0h3M12 3v8M8 7h8"/></svg></button><button id="snd" aria-label="Couper ou remettre le son">🔊</button></div>
-      <div class="eta"><div class="spd" id="spd"><b>0</b><small>km/h</small></div><div class="lim" id="lim" hidden></div><div class="et"><b id="eA">--:--</b><span id="eR"></span></div><button class="stop" id="stop" aria-label="Arrêter la navigation">✕</button></div>
+      <div id="hd"><div class="ban"><div class="br"><div class="arr" id="arr"></div><div class="bt"><b id="bd">–</b><span id="bs"></span><div id="tg" hidden></div><strong id="bn"></strong><em id="bk"></em></div></div><div id="bl" hidden></div><i id="bp"></i></div><div id="bt" hidden></div>
+      <div id="stack"><div id="dz" role="status" hidden><b>Zone de danger</b><span id="dzt"></span></div><div id="alert" role="alert" hidden></div><div id="msg" class="nt" role="status" hidden><p></p></div></div></div>
+      <div class="side"><button id="rad" aria-label="Signaler un radar"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 13.2 3 9.6C4.6 6.4 8.4 4.5 12 4.5s7.4 1.9 9 5.1l-3 3.6"/><path d="M6 13.2c3.8-1.1 8.2-1.1 12 0v3c-3.8-1.1-8.2-1.1-12 0z"/><path d="M6 16.2c.6 2.2 3 3.3 6 3.3s5.4-1.1 6-3.3"/><path d="M12 6.9l1.7.6v1.3c0 .9-.7 1.6-1.7 2-1-.4-1.7-1.1-1.7-2V7.5z"/></svg></button><button id="rep" aria-label="Signaler un ralentisseur ici"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 20h3q7-9 14 0h3M12 3v8M8 7h8"/></svg></button><button id="snd" aria-label="Couper ou remettre le son">🔊</button></div>
+      <div class="eta"><div class="spd" id="spd"><b>0</b><small>km/h</small></div><div class="lim" id="lim" hidden></div><div class="et"><b id="eA">--:--</b><span id="eR"></span><small id="ln" hidden></small></div><button class="stop" id="stop" aria-label="Arrêter la navigation">✕</button></div>
       <div id="flash"></div><div id="end" hidden></div>
     </div>
   </div>
@@ -35,10 +35,11 @@
     <div id="fl"></div>
   </div>
   <div id="tst" class="nt" role="status" hidden><p></p></div>
+  <div id="kind" role="dialog" aria-modal="true" aria-labelledby="kt" hidden></div>
   <div id="hello" role="dialog" aria-modal="true" aria-labelledby="ht" hidden><div>
-    <h2 id="ht">Le GPS qui contourne les ralentisseurs trop hauts pour votre voiture.</h2>
+    <h2 id="ht">Le GPS qui choisit la route selon votre véhicule.</h2>
     <svg viewBox="0 0 320 110" aria-hidden="true" fill="none" stroke="currentColor"><path d="M0 92H200Q240 64 280 92H320" stroke-opacity=".4" stroke-width="3"/><path d="M28 80c4-14 24-17 40-19 16-11 34-16 54-16 18 0 32 7 42 16 12 1 20 6 21 17h-14" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M75 80h55M78 60h74" stroke-width="3" stroke-linecap="round"/><circle cx="60" cy="80" r="12" stroke-width="3"/><circle cx="150" cy="80" r="12" stroke-width="3"/></svg>
-    <p>Version de test sur route : votre ville, votre position GPS, des alertes 350 m avant chaque ralentisseur.</p>
+    <p>Voitures basses : il évite les ralentisseurs trop hauts. Camping-cars et poids lourds : il tient compte de la hauteur, du poids et des interdictions connues.</p>
     <p><b>Backroad est une aide à la conduite : le conducteur reste seul responsable.</b> Réglez votre trajet à l'arrêt, fixez le téléphone sur un support, et respectez toujours les panneaux.</p>
     <button class="go" id="hgo">J'ai compris</button></div></div>
 </div>
